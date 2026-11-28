@@ -44,7 +44,6 @@ export const createStyles = (c: Palette) =>
         scanLabel: { marginTop: 14, fontSize: 16, fontWeight: "600", color: c.text },
         hint: { marginTop: 2, fontSize: 13, color: c.muted },
         pressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },
-
         card: {
             backgroundColor: c.card,
             borderRadius: 16,
@@ -77,4 +76,20 @@ export const createStyles = (c: Palette) =>
             paddingVertical: 16,
         },
         pillText: { fontSize: 16, fontWeight: "600", color: "#fff" },
+        chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+        chip: {
+            backgroundColor: c.tipDot,
+            borderRadius: 999,
+            paddingVertical: 6,
+            paddingHorizontal: 12,
+        },
+        chipText: { fontSize: 14, color: c.tipIcon },
+        analysisRow: {
+            flexDirection: "row",
+            justifyContent: "space-between",
+            gap: 12,
+            paddingVertical: 2,
+        },
+        analysisName: { fontSize: 15, color: c.muted, flexShrink: 1 },
+        analysisValue: { fontSize: 15, fontWeight: "600", color: c.text },
     });

@@ -15,6 +15,7 @@ import { extractTextFromImage, isSupported } from "expo-text-extractor";
 import { COLORS } from "@/constants/theme";
 import { Status } from "@/constants/types";
 import { createStyles } from "@/styles/styles";
+import { analyzeLabel, type LabelData } from "../services/analyzeLabel";
 
 const TIPS = [
   { icon: "sun", text: "Use good lighting" },
@@ -28,7 +29,8 @@ export default function App() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [status, setStatus] = useState<Status>("idle");
-  const [lines, setLines] = useState<string[]>([]);
+  const [label, setLabel] = useState<LabelData | null>(null);
+  const busy = status === "scanning" || status === "analyzing";
 
   const openCamera = async () => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
@@ -53,11 +55,15 @@ export default function App() {
 
     setStatus("scanning");
     try {
-      const text = await extractTextFromImage(result.assets[0].uri);
-      setLines(text);
+      const lines = await extractTextFromImage(result.assets[0].uri);
+      setStatus("analyzing");
+      try {
+        setLabel(await analyzeLabel(lines));
+      } catch {
+        console.error("Offline or error");
+      }
       setStatus("done");
-    } catch (error) {
-      console.log(error);
+    } catch {
       Alert.alert("Couldn't read that photo", "Try again with better lighting.");
       setStatus("idle");
     }
@@ -84,20 +90,16 @@ export default function App() {
                   <View style={styles.ring}>
                     <Pressable
                         onPress={openCamera}
-                        disabled={status === "scanning"}
+                        disabled={busy}
                         accessibilityRole="button"
                         accessibilityLabel="Scan a treat"
                         style={({ pressed }) => [styles.button, pressed && styles.pressed]}
                     >
-                      {status === "scanning" ? (
-                          <ActivityIndicator color="#fff" size="large" />
-                      ) : (
-                          <FontAwesome5 name="camera" size={30} color="#fff" />
-                      )}
+                      {busy ? <ActivityIndicator color="#fff" size="large" /> : <FontAwesome5 name="camera" size={30} color="#fff" />}
                     </Pressable>
                   </View>
                   <Text style={styles.scanLabel}>
-                    {status === "scanning" ? "Reading label…" : "Scan a treat"}
+                    {status === "scanning" ? "Reading label…" : status === "analyzing" ? "Finding ingredients…" : "Scan a treat"}
                   </Text>
                   {status === "idle" && <Text style={styles.hint}>Point at the ingredient label</Text>}
                 </View>
@@ -116,20 +118,40 @@ export default function App() {
               </>
           )}
 
-          {status === "done" && (
+          {status === "done" && label && (
               <>
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Text found</Text>
-                  {lines.length === 0 ? (
-                      <Text style={styles.tipText}>No text detected. Try another photo.</Text>
-                  ) : (
-                      lines.map((line, i) => (
-                          <Text key={i} style={styles.resultLine}>
-                            {line}
-                          </Text>
-                      ))
-                  )}
-                </View>
+                {label.ingredients.length > 0 && (
+                    <View style={styles.card}>
+                      <Text style={styles.cardTitle}>Ingredients</Text>
+                      <View style={styles.chips}>
+                        {label.ingredients.map((item, i) => (
+                            <View key={`${item}-${i}`} style={styles.chip}>
+                              <Text style={styles.chipText}>{item}</Text>
+                            </View>
+                        ))}
+                      </View>
+                    </View>
+                )}
+
+                {label.guaranteedAnalysis.length > 0 && (
+                    <View style={styles.card}>
+                      <Text style={styles.cardTitle}>Guaranteed analysis</Text>
+                      {label.guaranteedAnalysis.map((row, i) => (
+                          <View key={`${row.nutrient}-${i}`} style={styles.analysisRow}>
+                            <Text style={styles.analysisName}>{row.nutrient}</Text>
+                            <Text style={styles.analysisValue}>{row.value}</Text>
+                          </View>
+                      ))}
+                    </View>
+                )}
+
+                {label.ingredients.length === 0 && label.guaranteedAnalysis.length === 0 && (
+                    <View style={styles.card}>
+                      <Text style={styles.tipText}>
+                        Couldn't find an ingredient list or guaranteed analysis. Try another photo.
+                      </Text>
+                    </View>
+                )}
 
                 <Pressable
                     onPress={openCamera}

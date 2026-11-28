@@ -1,1 +1,1 @@
-export type Status = "idle" | "scanning" | "done";
+export type Status = "idle" | "scanning" | "analyzing" | "done";
