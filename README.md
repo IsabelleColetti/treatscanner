@@ -59,12 +59,12 @@ and answers one question: **can my dog have this one?**
 ## How it works
 
 ```mermaid
-flowchart LR
-    A[Camera photo] --> B[On-device text recognition<br/>expo-text-extractor]
-    B -->|label text + chosen allergens| C[FastAPI /analyze]
-    C -->|structured output schema| D[Gemini]
-    D --> C
-    C -->|cleaned JSON| E[Treat report<br/>and pup mood]
+flowchart TD
+    A["Camera photo"] --> B["On-device text recognition"]
+    B -->|"label text"| C["FastAPI backend"]
+    C -->|"JSON schema"| D["Gemini"]
+    D -->|"structured data"| C
+    C -->|"cleaned results"| E["Treat report and pup mood"]
 ```
 
 1. The photo never leaves the phone. Only the recognized text is sent to the backend.
