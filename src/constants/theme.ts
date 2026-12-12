@@ -1,49 +1,59 @@
 export type Palette = {
   bg: string;
-  card: string;
-  border: string;
+  glass: string;
+  glassBorder: string;
+  chipBg: string;
   text: string;
   muted: string;
   primary: string;
-  ringOuter: string;
   accent: string;
-  logoBg: string;
-  logoFg: string;
   tipDot: string;
   tipIcon: string;
-  buttonBorder: string;
+  flagBg: string;
+  flagText: string;
+  flagTint: string;
+  goodBg: string;
+  goodText: string;
+  paw: string;
 };
 
+// Cream, gray and purple on a solid background: soft gray in light, near-black in dark.
 const light: Palette = {
-  bg: "#fdf1de",
-  card: "#fffaf0",
-  border: "#f0dcbc",
-  text: "#2b2438",
-  muted: "#6a6078",
+  bg: "#ecebf0",
+  glass: "rgba(255,255,255,0.55)",
+  glassBorder: "rgba(255,255,255,0.9)",
+  chipBg: "rgba(255,255,255,0.6)",
+  text: "#26213a",
+  muted: "#5d576f",
   primary: "#7a67b8",
-  ringOuter: "#efe6fa",
   accent: "#f4a77a",
-  logoBg: "#fbd2b0",
-  logoFg: "#b8561f",
   tipDot: "#ece4f8",
   tipIcon: "#5f4ea0",
-  buttonBorder: "#fffaf0",
+  flagBg: "#fde3d3",
+  flagText: "#9a3f10",
+  flagTint: "rgba(244,167,122,0.35)",
+  goodBg: "#e3f1d9",
+  goodText: "#2f5a1a",
+  paw: "#c98b5a",
 };
 
 const dark: Palette = {
-  bg: "#1c1826",
-  card: "#272233",
-  border: "#3a3350",
-  text: "#f4eefb",
-  muted: "#b3a9c4",
-  primary: "#7a67b8",
-  ringOuter: "#2c2542",
+  bg: "#141318",
+  glass: "rgba(40,34,60,0.6)",
+  glassBorder: "rgba(255,255,255,0.14)",
+  chipBg: "rgba(255,255,255,0.08)",
+  text: "#f1eefa",
+  muted: "#aaa4bf",
+  primary: "#8f7dd0",
   accent: "#f4a77a",
-  logoBg: "#4a3326",
-  logoFg: "#f6b98f",
   tipDot: "#352d4d",
   tipIcon: "#c9bdf2",
-  buttonBorder: "#1c1826",
+  flagBg: "#4a2c1c",
+  flagText: "#ffb88f",
+  flagTint: "rgba(244,167,122,0.25)",
+  goodBg: "#24361c",
+  goodText: "#b5dd9a",
+  paw: "#e0a979",
 };
 
 export const COLORS = { light, dark };
