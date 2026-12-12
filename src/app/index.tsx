@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   View,
   Text,
@@ -6,16 +6,30 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  Switch,
   useColorScheme,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FontAwesome5 } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { extractTextFromImage, isSupported } from "expo-text-extractor";
-import { COLORS } from "@/constants/theme";
-import { Status } from "@/constants/types";
-import { createStyles } from "@/styles/styles";
-import { analyzeLabel, type LabelData } from "../services/analyzeLabel";
+import { extractTextFromImage } from "expo-text-extractor";
+import { COLORS } from "../constants/theme";
+import { COMMON_ALLERGENS, MORE_ALLERGENS } from "../constants/allergens";
+import type { LabelData } from "../constants/types";
+import { usePreferences } from "../hooks/usePreferences";
+import { analyzeLabel } from "../services/analyzeLabel";
+import { Glass } from "../components/Glass";
+import { DOG_HEIGHT, DOG_TUCK, DogPaws, PeekDog, type DogMood } from "../components/PeekDog";
+import { Sparkle, SparkleBone } from "../components/SparkleBone";
+import { createStyles } from "../styles/styles";
+import { checkFat, describeFat, LOW_FAT_MAX } from "../utils/fatCheck";
+
+type Tone = "good" | "flag" | "neutral";
+
+/** Height of the floating scan bar: its 54-point button plus 8 points of padding above and below. */
+const DOCK_HEIGHT = 70;
+
+type Status = "idle" | "scanning" | "analyzing" | "done";
 
 const TIPS = [
   { icon: "sun", text: "Use good lighting" },
@@ -23,18 +37,94 @@ const TIPS = [
   { icon: "hand-paper", text: "Hold steady and keep it flat" },
 ] as const;
 
-export default function App() {
+export default function Index() {
   const scheme = useColorScheme();
   const colors = COLORS[scheme === "dark" ? "dark" : "light"];
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
+  const dockBottom = Math.max(insets.bottom, 16);
+  // The pup sits on the scan bar, chin tucked behind its top edge.
+  const dogBottom = dockBottom + DOCK_HEIGHT - DOG_TUCK;
+
+  const { allergens: selected, lowFat, toggleAllergen, setLowFat } = usePreferences();
+  const [showMore, setShowMore] = useState(false);
 
   const [status, setStatus] = useState<Status>("idle");
   const [label, setLabel] = useState<LabelData | null>(null);
   const busy = status === "scanning" || status === "analyzing";
 
+  const visibleAllergens = showMore
+      ? [...COMMON_ALLERGENS, ...MORE_ALLERGENS]
+      : [...COMMON_ALLERGENS, ...MORE_ALLERGENS.filter((a) => selected.includes(a))];
+
+  const flagged = label?.ingredients.filter((i) => i.allergens.length > 0) ?? [];
+  const ingredientHits = Array.from(new Set(flagged.flatMap((i) => i.allergens)));
+  const warningHits = Array.from(new Set((label?.warnings ?? []).flatMap((w) => w.allergens)));
+  const anyHit = ingredientHits.length > 0 || warningHits.length > 0;
+  const mood: DogMood = busy ? "lick" : status === "done" && label ? (anyHit ? "sad" : "happy") : "idle";
+  const fatResult = label && lowFat ? checkFat(label.guaranteedAnalysis) : null;
+  const fat = fatResult ? describeFat(fatResult) : null;
+
+  const allHits = Array.from(new Set([...ingredientHits, ...warningHits]));
+  const tiles: { value: string; label: string; tone: Tone }[] = [];
+  if (label) {
+    if (selected.length > 0) {
+      tiles.push({
+        value: String(allHits.length),
+        label: allHits.length === 1 ? "possible allergen" : "possible allergens",
+        tone: allHits.length > 0 ? "flag" : "good",
+      });
+    }
+    if (fatResult) {
+      const known = fatResult.fatDryMatter !== undefined;
+      tiles.push({
+        value: known ? `${Math.round(fatResult.fatDryMatter as number)}%` : "?",
+        label: "fat (dry matter)",
+        tone:
+            fatResult.status === "low"
+                ? "good"
+                : fatResult.status === "moderate" || fatResult.status === "high"
+                    ? "flag"
+                    : "neutral",
+      });
+    }
+    tiles.push({
+      value: String(label.ingredients.length),
+      label: label.ingredients.length === 1 ? "ingredient" : "ingredients",
+      tone: "neutral",
+    });
+  }
+  const toneStyle = (tone: Tone) =>
+      tone === "good"
+          ? { bg: colors.goodBg, fg: colors.goodText }
+          : tone === "flag"
+              ? { bg: colors.flagBg, fg: colors.flagText }
+              : { bg: colors.tipDot, fg: colors.tipIcon };
+
+  const allergenSummary =
+      selected.length === 0
+          ? null
+          : anyHit
+              ? [
+                ingredientHits.length > 0 && `In the ingredients: ${ingredientHits.join(", ")}.`,
+                warningHits.length > 0 && `The label warns it may contain: ${warningHits.join(", ")}.`,
+              ]
+                  .filter(Boolean)
+                  .join(" ")
+              : `Nothing matched ${selected.join(", ")}.`;
+
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  // From the Treat report, tapping the pup returns home to change allergens or the fat check.
+  const goHome = () => {
+    setStatus("idle");
+    setLabel(null);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+
   const openCamera = async () => {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== "granted") {
+    const { status: perm } = await ImagePicker.requestCameraPermissionsAsync();
+    if (perm !== "granted") {
       Alert.alert("Camera access needed", "Enable camera access in Settings.");
       return;
     }
@@ -43,68 +133,93 @@ export default function App() {
       mediaTypes: ["images"],
       quality: 1,
     });
-
-    if (result.canceled) {
-      return;
-    }
-
-    if (!isSupported) {
-      Alert.alert("Text extraction isn't supported on this device");
-      return;
-    }
+    if (result.canceled) return;
 
     setStatus("scanning");
     try {
       const lines = await extractTextFromImage(result.assets[0].uri);
       setStatus("analyzing");
-      try {
-        setLabel(await analyzeLabel(lines));
-      } catch {
-        console.error("Offline or error");
-      }
+      setLabel(await analyzeLabel(lines, selected));
       setStatus("done");
     } catch {
-      Alert.alert("Couldn't read that photo", "Try again with better lighting.");
+      Alert.alert("Couldn't read that label", "Check your connection and try again with better lighting.");
       setStatus("idle");
     }
-
   };
 
   return (
-      <SafeAreaView style={styles.container}>
-        <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.header}>
-            <View style={styles.logo}>
-              <FontAwesome5 name="paw" size={20} color={colors.logoFg} />
-            </View>
-            <Text style={styles.title}>Treat Scanner</Text>
-          </View>
-
+      <View style={styles.container}>
+        <ScrollView
+            ref={scrollRef}
+            contentContainerStyle={[
+              styles.content,
+              {
+                paddingTop: insets.top + 12,
+                paddingBottom: dogBottom + DOG_HEIGHT + 16,
+                paddingLeft: insets.left + 20,
+                paddingRight: insets.right + 20,
+              },
+            ]}
+            scrollIndicatorInsets={{ top: insets.top, bottom: dockBottom + DOCK_HEIGHT }}
+        >
           {status !== "done" && (
               <>
-                <Text style={styles.subtitle}>
-                  Snap a photo of a treat package and we'll read the label for you.
-                </Text>
-
-                <View style={styles.scanArea}>
-                  <View style={styles.ring}>
-                    <Pressable
-                        onPress={openCamera}
-                        disabled={busy}
-                        accessibilityRole="button"
-                        accessibilityLabel="Scan a treat"
-                        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+                <View style={styles.intro}>
+                  <View style={styles.titleRow}>
+                    <Text
+                        style={styles.title}
+                        accessibilityRole="header"
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
                     >
-                      {busy ? <ActivityIndicator color="#fff" size="large" /> : <FontAwesome5 name="camera" size={30} color="#fff" />}
-                    </Pressable>
+                      Can I have this one?
+                    </Text>
+                    <FontAwesome5 name="paw" size={24} color={colors.paw} />
                   </View>
-                  <Text style={styles.scanLabel}>
-                    {status === "scanning" ? "Reading label…" : status === "analyzing" ? "Finding ingredients…" : "Scan a treat"}
-                  </Text>
-                  {status === "idle" && <Text style={styles.hint}>Point at the ingredient label</Text>}
+                  <Text style={styles.subtitle}>Scan the label and we'll sniff out allergens and fat.</Text>
                 </View>
 
-                <View style={styles.card}>
+<Glass style={styles.card} fallbackColor={colors.glass} borderColor={colors.glassBorder}>
+                  <Text style={styles.cardTitle}>Watching for</Text>
+                  <Text style={styles.tipText}>
+                    Pick any allergens your pet avoids. AI flags matching ingredients and "may contain" warnings.
+                  </Text>
+                  <View style={styles.chips}>
+                    {visibleAllergens.map((name) => {
+                      const on = selected.includes(name);
+                      return (
+                          <Pressable
+                              key={name}
+                              onPress={() => toggleAllergen(name)}
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked: on }}
+                              style={[styles.allergenChip, on && styles.allergenChipOn]}
+                          >
+                            <Text style={[styles.allergenText, on && styles.allergenTextOn]}>{name}</Text>
+                          </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Pressable onPress={() => setShowMore((v) => !v)} accessibilityRole="button">
+                    <Text style={styles.linkText}>{showMore ? "Show fewer" : "Show more allergens"}</Text>
+                  </Pressable>
+
+                  <View style={styles.toggleRow}>
+                    <View style={styles.toggleText}>
+                      <Text style={styles.cardTitle}>Check for low fat</Text>
+                      <Text style={styles.tipText}>Estimates fat on a dry-matter basis from the label.</Text>
+                    </View>
+                    <Switch
+                        value={lowFat}
+                        onValueChange={setLowFat}
+                        trackColor={{ true: colors.primary }}
+                        accessibilityLabel="Check for low fat"
+                    />
+                  </View>
+                </Glass>
+
+                <Glass style={styles.card} fallbackColor={colors.glass} borderColor={colors.glassBorder}>
                   <Text style={styles.cardTitle}>For best results</Text>
                   {TIPS.map((tip) => (
                       <View key={tip.text} style={styles.tipRow}>
@@ -114,27 +229,128 @@ export default function App() {
                         <Text style={styles.tipText}>{tip.text}</Text>
                       </View>
                   ))}
-                </View>
+                </Glass>
               </>
           )}
 
           {status === "done" && label && (
               <>
+                <Glass
+                    style={styles.card}
+                    fallbackColor={anyHit ? colors.flagBg : colors.glass}
+                    borderColor={colors.glassBorder}
+                    tint={anyHit ? colors.flagTint : undefined}
+                >
+                  <View style={styles.reportHeader}>
+                    <Text style={styles.cardTitle}>Treat report</Text>
+                    <View style={styles.aiTag}>
+                      <Sparkle size={11} color={colors.tipIcon} />
+                      <Text style={styles.aiTagText}>AI</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.tiles}>
+                    {tiles.map((t) => {
+                      const c = toneStyle(t.tone);
+                      return (
+                          <View
+                              key={t.label}
+                              style={[styles.tile, { backgroundColor: c.bg }]}
+                              accessible
+                              accessibilityLabel={`${t.value} ${t.label}`}
+                          >
+                            <Text style={[styles.tileValue, { color: c.fg }]}>{t.value}</Text>
+                            <Text style={[styles.tileLabel, { color: c.fg }]}>{t.label}</Text>
+                          </View>
+                      );
+                    })}
+                  </View>
+
+                  {allergenSummary && (
+                      <View style={styles.summaryRow}>
+                        <FontAwesome5
+                            name={anyHit ? "exclamation-triangle" : "check-circle"}
+                            size={14}
+                            color={anyHit ? colors.flagText : colors.goodText}
+                            style={styles.summaryIcon}
+                        />
+                        <Text style={styles.summaryText}>{allergenSummary}</Text>
+                      </View>
+                  )}
+
+                  {fat && (
+                      <View style={styles.summaryRow}>
+                        <FontAwesome5
+                            name={fat.good ? "check-circle" : "info-circle"}
+                            size={14}
+                            color={fat.good ? colors.goodText : colors.tipIcon}
+                            style={styles.summaryIcon}
+                        />
+                        <Text style={styles.summaryText}>
+                          {fat.title}. {fat.detail}
+                        </Text>
+                      </View>
+                  )}
+
+                  <Text style={styles.footnote}>
+                    AI can miss things, so check the package to confirm.
+                    {fat ? ` Vets generally call under ${LOW_FAT_MAX}% fat (dry matter) "low fat". If your pet needs a low-fat diet, ask your vet.` : ""}
+                  </Text>
+                </Glass>
+
                 {label.ingredients.length > 0 && (
-                    <View style={styles.card}>
+                    <Glass style={styles.card} fallbackColor={colors.glass} borderColor={colors.glassBorder}>
                       <Text style={styles.cardTitle}>Ingredients</Text>
                       <View style={styles.chips}>
-                        {label.ingredients.map((item, i) => (
-                            <View key={`${item}-${i}`} style={styles.chip}>
-                              <Text style={styles.chipText}>{item}</Text>
-                            </View>
-                        ))}
+                        {label.ingredients.map((item, i) => {
+                          const isFlagged = item.allergens.length > 0;
+                          return (
+                              <View
+                                  key={`${item.name}-${i}`}
+                                  style={[styles.chip, isFlagged && styles.chipFlagged]}
+                              >
+                                {isFlagged && (
+                                    <FontAwesome5 name="exclamation-triangle" size={11} color={colors.flagText} />
+                                )}
+                                <Text style={[styles.chipText, isFlagged && styles.chipTextFlagged]}>
+                                  {item.name}
+                                  {isFlagged ? ` · ${item.allergens.join(", ")}` : ""}
+                                </Text>
+                              </View>
+                          );
+                        })}
                       </View>
-                    </View>
+                    </Glass>
+                )}
+
+                {label.warnings.length > 0 && (
+                    <Glass style={styles.card} fallbackColor={colors.glass} borderColor={colors.glassBorder}>
+                      <Text style={styles.cardTitle}>Label warnings</Text>
+                      {label.warnings.map((w, i) => {
+                        const hit = w.allergens.length > 0;
+                        return (
+                            <View
+                                key={`${w.statement}-${i}`}
+                                style={[styles.warnRow, hit && styles.warnRowFlagged]}
+                            >
+                              <FontAwesome5
+                                  name={hit ? "exclamation-triangle" : "info-circle"}
+                                  size={13}
+                                  color={hit ? colors.flagText : colors.muted}
+                                  style={styles.warnIcon}
+                              />
+                              <Text style={[styles.warnText, hit && styles.warnTextFlagged]}>
+                                {w.statement}
+                                {hit ? ` (${w.allergens.join(", ")})` : ""}
+                              </Text>
+                            </View>
+                        );
+                      })}
+                    </Glass>
                 )}
 
                 {label.guaranteedAnalysis.length > 0 && (
-                    <View style={styles.card}>
+                    <Glass style={styles.card} fallbackColor={colors.glass} borderColor={colors.glassBorder}>
                       <Text style={styles.cardTitle}>Guaranteed analysis</Text>
                       {label.guaranteedAnalysis.map((row, i) => (
                           <View key={`${row.nutrient}-${i}`} style={styles.analysisRow}>
@@ -142,27 +358,77 @@ export default function App() {
                             <Text style={styles.analysisValue}>{row.value}</Text>
                           </View>
                       ))}
-                    </View>
+                    </Glass>
                 )}
 
-                {label.ingredients.length === 0 && label.guaranteedAnalysis.length === 0 && (
-                    <View style={styles.card}>
-                      <Text style={styles.tipText}>
-                        Couldn't find an ingredient list or guaranteed analysis. Try another photo.
-                      </Text>
-                    </View>
-                )}
+                {label.ingredients.length === 0 &&
+                    label.guaranteedAnalysis.length === 0 &&
+                    label.warnings.length === 0 && (
+                        <Glass style={styles.card} fallbackColor={colors.glass} borderColor={colors.glassBorder}>
+                          <Text style={styles.tipText}>
+                            Couldn't find an ingredient list or guaranteed analysis. Try another photo.
+                          </Text>
+                        </Glass>
+                    )}
 
-                <Pressable
-                    onPress={openCamera}
-                    style={({ pressed }) => [styles.pill, pressed && styles.pressed]}
-                >
-                  <FontAwesome5 name="camera" size={16} color="#fff" />
-                  <Text style={styles.pillText}>Scan another treat</Text>
-                </Pressable>
               </>
           )}
         </ScrollView>
-      </SafeAreaView>
+
+        <View style={[styles.dogWrap, { bottom: dogBottom }]} pointerEvents="box-none">
+          <Pressable
+              onPress={goHome}
+              disabled={status !== "done"}
+              accessible={status === "done"}
+              accessibilityRole="button"
+              accessibilityLabel="Back to your allergen settings"
+              hitSlop={8}
+          >
+            <PeekDog mood={mood} />
+          </Pressable>
+        </View>
+
+        <View style={[styles.dockWrap, { bottom: dockBottom }]}>
+          <Pressable
+              onPress={openCamera}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel={status === "done" ? "Scan another treat" : "Scan a treat"}
+              style={({ pressed }) => pressed && styles.pressed}
+          >
+            <Glass style={styles.dock} fallbackColor={colors.glass} borderColor={colors.glassBorder} interactive>
+              <View style={styles.dockButton}>
+                {busy ? (
+                    <ActivityIndicator color="#fff" />
+                ) : (
+                    <SparkleBone size={42} boneColor="#fdf1de" sparkleColor={colors.accent} />
+                )}
+              </View>
+              <View style={styles.dockText}>
+                <Text style={styles.dockTitle}>
+                  {status === "scanning"
+                      ? "Reading label…"
+                      : status === "analyzing"
+                          ? "AI is checking it…"
+                          : status === "done"
+                              ? "Scan another treat"
+                              : "Scan a treat"}
+                </Text>
+                <Text style={styles.dockHint}>
+                  {busy
+                      ? "This takes a few seconds"
+                      : status === "done"
+                          ? "Tap the pup to edit your allergens"
+                          : "Point at the ingredient label"}
+                </Text>
+              </View>
+            </Glass>
+          </Pressable>
+        </View>
+
+        <View style={[styles.dogWrap, { bottom: dogBottom }]} pointerEvents="none">
+          <DogPaws />
+        </View>
+      </View>
   );
 }
