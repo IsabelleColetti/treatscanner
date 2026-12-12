@@ -60,11 +60,11 @@ and answers one question: **can my dog have this one?**
 
 ```mermaid
 flowchart TD
-    A["Camera photo"] --> B["On-device text recognition"]
+    A["Camera photo"] --> B["On-device OCR"]
     B -->|"label text"| C["FastAPI backend"]
     C -->|"JSON schema"| D["Gemini"]
     D -->|"structured data"| C
-    C -->|"cleaned results"| E["Treat report and pup mood"]
+    C -->|"cleaned results"| E["Treat report"]
 ```
 
 1. The photo never leaves the phone. Only the recognized text is sent to the backend.
