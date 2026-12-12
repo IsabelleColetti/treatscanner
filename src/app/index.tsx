@@ -22,6 +22,7 @@ import { Glass } from "../components/Glass";
 import { DOG_HEIGHT, DOG_TUCK, DogPaws, PeekDog, type DogMood } from "../components/PeekDog";
 import { Sparkle, SparkleBone } from "../components/SparkleBone";
 import { createStyles } from "../styles/styles";
+import { haptics } from "../utils/haptics";
 import { checkFat, describeFat, LOW_FAT_MAX } from "../utils/fatCheck";
 
 type Tone = "good" | "flag" | "neutral";
@@ -117,6 +118,7 @@ export default function Index() {
 
   // From the Treat report, tapping the pup returns home to change allergens or the fat check.
   const goHome = () => {
+    haptics.tap();
     setStatus("idle");
     setLabel(null);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -139,9 +141,17 @@ export default function Index() {
     try {
       const lines = await extractTextFromImage(result.assets[0].uri);
       setStatus("analyzing");
-      setLabel(await analyzeLabel(lines, selected));
+      const data = await analyzeLabel(lines, selected);
+      setLabel(data);
+      // Buzz with the pup's mood: a warning if any allergen matched, otherwise success.
+      const flagged =
+          data.ingredients.some((i) => i.allergens.length > 0) ||
+          data.warnings.some((w) => w.allergens.length > 0);
+      if (flagged) haptics.warning();
+      else haptics.success();
       setStatus("done");
     } catch {
+      haptics.error();
       Alert.alert("Couldn't read that label", "Check your connection and try again with better lighting.");
       setStatus("idle");
     }
@@ -191,7 +201,10 @@ export default function Index() {
                       return (
                           <Pressable
                               key={name}
-                              onPress={() => toggleAllergen(name)}
+                              onPress={() => {
+                                haptics.select();
+                                toggleAllergen(name);
+                              }}
                               accessibilityRole="checkbox"
                               accessibilityState={{ checked: on }}
                               style={[styles.allergenChip, on && styles.allergenChipOn]}
@@ -212,7 +225,10 @@ export default function Index() {
                     </View>
                     <Switch
                         value={lowFat}
-                        onValueChange={setLowFat}
+                        onValueChange={(v) => {
+                          haptics.select();
+                          setLowFat(v);
+                        }}
                         trackColor={{ true: colors.primary }}
                         accessibilityLabel="Check for low fat"
                     />
@@ -390,7 +406,10 @@ export default function Index() {
 
         <View style={[styles.dockWrap, { bottom: dockBottom }]}>
           <Pressable
-              onPress={openCamera}
+              onPress={() => {
+                haptics.tap();
+                openCamera();
+              }}
               disabled={busy}
               accessibilityRole="button"
               accessibilityLabel={status === "done" ? "Scan another treat" : "Scan a treat"}
